@@ -1,0 +1,705 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#111517">
+<title>スライド撮影カメラ</title>
+<style>
+  :root { color-scheme: dark; --bg: #111517; --panel: #1d2428; --line: #3e4a50; --text: #eff4f5; --muted: #b3c0c5; --accent: #a8e4d7; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, sans-serif; }
+  main { max-width: 68rem; margin: auto; padding: max(12px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left)); }
+  header, .section-head, .actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  h1, h2, p { margin: 0; }
+  h1 { font-size: 1.18rem; }
+  h2 { font-size: 1rem; }
+  small, .note, #status { color: var(--muted); font-size: .875rem; }
+  #resolution { font: .85rem ui-monospace, monospace; color: var(--accent); }
+  button, .download { min-width: 44px; min-height: 44px; padding: 8px 12px; font: inherit; font-weight: 600; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; cursor: pointer; touch-action: manipulation; }
+  button:disabled { opacity: .45; cursor: default; }
+  button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button[aria-pressed="true"], .primary { background: var(--accent); color: #102421; border-color: var(--accent); }
+  .camera { display: grid; gap: 8px; margin-top: 12px; }
+  #stage { position: relative; display: grid; place-items: center; min-width: 0; min-height: clamp(156px, 30vh, 320px); background: #080b0c; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+  #view { position: relative; display: grid; min-width: 0; max-width: 100%; }
+  video { display: block; max-width: 100%; max-height: 49vh; max-height: 49dvh; }
+  #grid, #shade { position: absolute; inset: 0; pointer-events: none; }
+  #grid { background: linear-gradient(to right, transparent calc(100% - 1px), #fff9 0) 0 0 / 33.333% 100%, linear-gradient(to bottom, transparent calc(100% - 1px), #fff9 0) 0 0 / 100% 33.333%; }
+  #shade { background: #000e; inset: 0; }
+  #setup { width: min(100%, 30rem); padding: 16px; text-align: center; }
+  #setup p { margin-bottom: 10px; }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; }
+  #shutter { border-radius: 50%; background: var(--accent); color: #102421; border: 4px double #102421; width: 76px; height: 76px; }
+  #status { min-height: 1.5em; margin: 5px 0; }
+  .library { border-top: 1px solid var(--line); padding-top: 10px; }
+  .strip { display: flex; gap: 8px; overflow-x: auto; padding: 5px 3px 9px; }
+  .thumb { flex: 0 0 96px; display: grid; gap: 4px; padding: 4px; font-size: .75rem; }
+  .thumb img { width: 100%; height: 56px; object-fit: contain; background: #080b0c; border-radius: 5px; }
+  .shot-item { flex: 0 0 96px; display: grid; gap: 2px; align-content: start; }
+  .shot-item .thumb { flex: none; width: 100%; }
+  .select { display: flex; align-items: center; gap: 6px; min-height: 36px; padding: 2px 4px; font-size: .8rem; color: var(--muted); cursor: pointer; }
+  .select input { width: 20px; height: 20px; margin: 0; accent-color: var(--accent); flex: none; }
+  .batch { justify-content: flex-start; margin: 2px 0 6px; }
+  #batchStatus { min-height: 1.5em; margin: 2px 0 4px; }
+  dialog { color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 14px; width: min(94vw, 60rem); max-height: 92vh; max-height: 92dvh; padding: 12px; }
+  dialog::backdrop { background: #000c; }
+  #photo { display: block; width: 100%; height: auto; max-height: 52vh; max-height: 52dvh; object-fit: contain; background: #080b0c; margin: 8px 0; }
+  .download { display: inline-flex; align-items: center; text-decoration: none; }
+  #delete { color: #ffc1bb; }
+  #saveStatus { margin-top: 4px; }
+  @media (orientation: landscape) and (min-width: 560px) {
+    .camera { grid-template-columns: minmax(0, 1fr) auto; }
+    .controls { width: 152px; }
+    #shutter { margin-inline: 32px; }
+    video { max-height: 58vh; max-height: 58dvh; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>スライド撮影カメラ</h1>
+    <output id="resolution" aria-label="映像解像度">— × —</output>
+  </header>
+  <section class="camera" aria-label="カメラ">
+    <div id="stage">
+      <div id="view" hidden>
+        <video id="video" autoplay muted playsinline aria-label="背面カメラの映像"></video>
+        <div id="grid" hidden aria-hidden="true"></div>
+      </div>
+      <div id="shade" hidden aria-hidden="true"></div>
+      <div id="setup">
+        <p id="cameraMessage" role="status">背面カメラを起動して撮影を始めます。</p>
+        <button id="start" class="primary">カメラを起動</button>
+      </div>
+    </div>
+    <div class="controls">
+      <button id="gridToggle" aria-pressed="false">グリッド</button>
+      <button id="shutter" disabled>撮影</button>
+      <button id="burst" disabled>連写</button>
+      <button id="shadeToggle" aria-pressed="false">暗転</button>
+    </div>
+  </section>
+  <p id="status" role="status"></p>
+  <section class="library" aria-labelledby="libraryTitle">
+    <div class="section-head">
+      <h2 id="libraryTitle">撮影済み</h2>
+      <small id="count">0枚</small>
+    </div>
+    <p id="empty" class="note">撮影するとここに表示されます。</p>
+    <div id="gallery" class="strip" hidden></div>
+    <div id="batchBar" class="actions batch" hidden>
+      <button id="shareAll" class="primary" disabled>まとめて共有・保存（0枚）</button>
+      <a id="downloadAll" class="download primary" hidden>ZIPでダウンロード</a>
+    </div>
+    <p id="batchStatus" class="note" role="status"></p>
+    <p class="note">画像はこのページ内で処理します。ページを閉じると未保存の画像は消えます。</p>
+  </section>
+</main>
+<dialog id="review" aria-labelledby="reviewTitle">
+  <div class="section-head">
+    <h2 id="reviewTitle">撮影画像</h2>
+    <button id="close" autofocus>閉じる</button>
+  </div>
+  <img id="photo" alt="選択した撮影画像">
+  <div class="section-head">
+    <h2>候補から選び直す</h2>
+    <small id="photoSize"></small>
+  </div>
+  <div id="candidates" class="strip"></div>
+  <div class="actions">
+    <button id="share" class="primary" hidden>共有・保存</button>
+    <a id="download" class="download primary" hidden>JPEGをダウンロード</a>
+    <button id="delete">削除</button>
+  </div>
+  <p id="saveStatus" class="note" role="status"></p>
+</dialog>
+
+<script>
+'use strict';
+
+const elements = Object.fromEntries(
+  [...document.querySelectorAll('[id]')].map(element => [element.id, element])
+);
+const { video, view, setup, start, resolution, cameraMessage, shutter, burst,
+  status, count, empty, gallery, review, photo, photoSize, candidates,
+  share, download, saveStatus, batchBar, shareAll, downloadAll, batchStatus } = elements;
+
+const ring = new Array(12);
+const shots = [];
+const fullCanvas = document.createElement('canvas');
+const smallCanvas = document.createElement('canvas');
+const fullContext = fullCanvas.getContext('2d', { alpha: false });
+const smallContext = smallCanvas.getContext('2d', { alpha: false, willReadFrequently: true });
+let ringIndex = 0;
+let stream;
+let timer;
+let generation = 0;
+let busy = false;
+let busySince = 0;
+let pendingSample;
+let lastVideoTime = -1;
+let sequence = 0;
+let activeShot;
+let photoUrl;
+let shareData;
+
+function clearRing() {
+  ring.fill(undefined);
+  ringIndex = 0;
+  lastVideoTime = -1;
+}
+
+function cameraReady() {
+  const track = stream?.getVideoTracks()[0];
+  // iOSでは映像が流れていても track.muted が true のままになることがあり、
+  // それを条件にすると撮影ボタンが有効にならないため、判定には使わない。
+  return Boolean(stream) && track?.readyState === 'live' && !video.paused &&
+    video.readyState >= 2 && video.videoWidth > 0;
+}
+
+function updateControls() {
+  shutter.disabled = burst.disabled = busy || !cameraReady();
+}
+
+function updateResolution() {
+  const { videoWidth: width, videoHeight: height } = video;
+  const size = width && height ? `${width} × ${height}` : '— × —';
+  if (resolution.textContent !== size) {
+    resolution.textContent = size;
+    clearRing();
+  }
+}
+
+function stopCamera(message) {
+  generation++;
+  clearInterval(timer);
+  stream?.getTracks().forEach(track => track.stop());
+  stream = undefined;
+  video.srcObject = null;
+  clearRing();
+  resolution.textContent = '— × —';
+  view.hidden = true;
+  elements.shade.hidden = true;
+  setup.hidden = false;
+  start.disabled = false;
+  cameraMessage.textContent = message;
+  updateControls();
+}
+
+async function requestCamera() {
+  const sizes = [[3840, 2160], [1920, 1080], [1280, 720], [640, 480], []];
+  for (const [width, height] of sizes) {
+    const constraints = { facingMode: 'environment' };
+    if (width) {
+      constraints.width = { ideal: width };
+      constraints.height = { ideal: height };
+    }
+    try {
+      return await navigator.mediaDevices.getUserMedia({ audio: false, video: constraints });
+    } catch (error) {
+      const retryable = ['OverconstrainedError', 'NotReadableError', 'AbortError'];
+      if (!width || !retryable.includes(error.name)) throw error;
+    }
+  }
+}
+
+function cameraError(error) {
+  switch (error.name) {
+    case 'NotAllowedError':
+    case 'SecurityError':
+      return 'カメラを許可できませんでした。ブラウザまたはアプリの設定でカメラの利用を許可して、再試行してください。アプリ内で開いている場合は、Safariで開き直すと使えることがあります。';
+    case 'NotFoundError':
+      return 'カメラが見つかりません。カメラ搭載端末のSafariから開いてください。';
+    default:
+      return 'カメラを起動できませんでした。カメラを使用中のアプリやタブを閉じて再試行してください。';
+  }
+}
+
+start.addEventListener('click', async () => {
+  if (!window.isSecureContext || location.protocol === 'file:') {
+    cameraMessage.textContent = 'カメラを使うには、このページをHTTPSで配信し、Safariで開いてください。';
+    return;
+  }
+  if (!navigator.mediaDevices?.getUserMedia) {
+    cameraMessage.textContent = 'カメラに対応していません。iOSを更新し、Safariでページを開いてください。';
+    return;
+  }
+  start.disabled = true;
+  cameraMessage.textContent = 'カメラの接続を待っています…';
+  const ticket = ++generation;
+  try {
+    const acquired = await requestCamera();
+    if (ticket !== generation) {
+      acquired.getTracks().forEach(track => track.stop());
+      return;
+    }
+    stream = acquired;
+    const track = stream.getVideoTracks()[0];
+    track.addEventListener('ended', () => {
+      if (stream === acquired) stopCamera('カメラとの接続が切れました。もう一度起動してください。');
+    });
+    track.addEventListener('mute', clearRing);
+    track.addEventListener('mute', updateControls);
+    track.addEventListener('unmute', updateControls);
+    view.hidden = false;
+    video.srcObject = stream;
+    await video.play();
+    if (ticket !== generation) return;
+    setup.hidden = true;
+    elements.shade.hidden = elements.shadeToggle.getAttribute('aria-pressed') !== 'true';
+    updateResolution();
+    updateControls();
+    timer = setInterval(() => { sampleRing(); updateControls(); }, 250);
+  } catch (error) {
+    if (ticket === generation) stopCamera(cameraError(error));
+  }
+});
+
+for (const event of ['playing', 'pause', 'waiting', 'loadeddata', 'resize']) {
+  video.addEventListener(event, () => {
+    if (stream) updateResolution();
+    updateControls();
+  });
+}
+window.addEventListener('pagehide', () => stopCamera('続けるにはカメラを起動してください。'));
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) clearRing();
+});
+
+function laplacianVariance(pixels, width, height) {
+  const gray = new Float32Array(width * height);
+  for (let i = 0; i < gray.length; i++) {
+    const p = i * 4;
+    gray[i] = 0.299 * pixels[p] + 0.587 * pixels[p + 1] + 0.114 * pixels[p + 2];
+  }
+  let sum = 0;
+  let squares = 0;
+  for (let y = 1; y < height - 1; y++) {
+    for (let x = 1; x < width - 1; x++) {
+      const i = y * width + x;
+      const lap = gray[i - 1] + gray[i + 1] + gray[i - width] + gray[i + width] - 4 * gray[i];
+      sum += lap;
+      squares += lap * lap;
+    }
+  }
+  const n = (width - 2) * (height - 2);
+  return Math.max(0, squares / n - (sum / n) ** 2);
+}
+
+async function captureFrame() {
+  if (!cameraReady()) throw new Error('Camera unavailable');
+  const width = video.videoWidth;
+  const height = video.videoHeight;
+  const time = performance.now();
+  if (fullCanvas.width !== width) fullCanvas.width = width;
+  if (fullCanvas.height !== height) fullCanvas.height = height;
+  fullContext.drawImage(video, 0, 0, width, height);
+
+  const scale = Math.min(1, 256 / Math.max(width, height));
+  const w = Math.max(3, Math.round(width * scale));
+  const h = Math.max(3, Math.round(height * scale));
+  if (smallCanvas.width !== w) smallCanvas.width = w;
+  if (smallCanvas.height !== h) smallCanvas.height = h;
+  smallContext.drawImage(fullCanvas, 0, 0, w, h);
+  const score = laplacianVariance(smallContext.getImageData(0, 0, w, h).data, w, h);
+  const thumb = smallCanvas.toDataURL('image/jpeg', 0.75);
+  // iOSでは大きな canvas の toBlob が返ってこないことがあるため、3秒で見切る。
+  let blob = await Promise.race([
+    new Promise(resolve => fullCanvas.toBlob(resolve, 'image/jpeg', 0.94)),
+    new Promise(resolve => setTimeout(() => resolve(null), 3000))
+  ]);
+  if (!blob || blob.type !== 'image/jpeg') {
+    // toBlob が使えない・間に合わない場合は、data URL 経由で JPEG を作り直す。
+    blob = await (await fetch(fullCanvas.toDataURL('image/jpeg', 0.94))).blob();
+  }
+  if (!blob || blob.type !== 'image/jpeg' || !blob.size) throw new Error('JPEG unavailable');
+  return { blob, thumb, score, width, height, time };
+}
+
+async function sampleRing() {
+  if (busy || pendingSample || document.hidden || !cameraReady() ||
+      video.currentTime === lastVideoTime) return;
+  const ticket = generation;
+  lastVideoTime = video.currentTime;
+  pendingSample = captureFrame();
+  try {
+    const frame = await pendingSample;
+    if (ticket !== generation || document.hidden || !cameraReady() ||
+        frame.width !== video.videoWidth || frame.height !== video.videoHeight) return;
+    ring[ringIndex] = frame;
+    ringIndex = (ringIndex + 1) % ring.length;
+  } catch {
+    // A failed background frame can be skipped. The user can still try the shutter.
+  } finally {
+    pendingSample = undefined;
+  }
+}
+
+async function shoot(isBurst) {
+  if (busy) {
+    status.textContent = '処理中です。完了までお待ちください。';
+    return;
+  }
+  if (video.paused && stream) {
+    try { await video.play(); } catch { /* 下の準備チェックで失敗として扱う */ }
+  }
+  if (!cameraReady()) {
+    status.textContent = 'カメラの準備ができていません。映像が表示されてから撮影してください。';
+    return;
+  }
+  busy = true;
+  const startedAt = performance.now();
+  busySince = startedAt;
+  const watchdog = setTimeout(() => {
+    if (busy && busySince === startedAt) {
+      busy = false;
+      updateControls();
+      status.textContent = '撮影処理がタイムアウトしました。もう一度お試しください。';
+    }
+  }, 5000);
+  updateControls();
+  const ticket = generation;
+  const onset = startedAt;
+  status.textContent = isBurst ? '連写中…' : '鮮明なコマを選択中…';
+  try {
+    // ring には clearRing() で入った undefined が混ざるため、空要素を先に除く。
+    const recent = ring.filter(frame => frame && onset - frame.time <= 1300 &&
+      frame.width === video.videoWidth && frame.height === video.videoHeight);
+    const frames = [];
+    const length = isBurst ? 5 : 1;
+    for (let i = 0; i < length; i++) {
+      if (i) {
+        const delay = Math.max(0, onset + i * 200 - performance.now());
+        await new Promise(resolve => setTimeout(resolve, delay));
+      }
+      if (ticket !== generation || document.hidden) throw new Error('Capture interrupted');
+      frames.push(await captureFrame());
+    }
+    if (ticket !== generation) return;
+    const current = frames[0];
+    if (!isBurst) frames.push(...recent.filter(frame => frame.width === current.width &&
+      frame.height === current.height));
+    frames.sort((a, b) => b.score - a.score || b.time - a.time);
+    shots.unshift({ id: ++sequence, frames, selected: frames[0], date: new Date(), isBurst });
+    renderGallery();
+    status.textContent = `${isBurst ? '連写' : '撮影'}完了。撮影済みの画像から候補を選び直せます。`;
+  } catch {
+    status.textContent = '撮影できませんでした。カメラ映像を確認して再試行してください。';
+  } finally {
+    clearTimeout(watchdog);
+    busy = false;
+    updateControls();
+  }
+}
+
+shutter.addEventListener('click', () => shoot(false));
+burst.addEventListener('click', () => shoot(true));
+
+for (const [toggle, overlay] of [['gridToggle', 'grid'], ['shadeToggle', 'shade']]) {
+  elements[toggle].addEventListener('click', event => {
+    const button = event.currentTarget;
+    const enabled = button.getAttribute('aria-pressed') !== 'true';
+    button.setAttribute('aria-pressed', String(enabled));
+    elements[overlay].hidden = !enabled || (overlay === 'shade' && !stream);
+  });
+}
+
+function thumbnail(frame, caption) {
+  const button = document.createElement('button');
+  const image = document.createElement('img');
+  button.className = 'thumb';
+  image.src = frame.thumb;
+  image.alt = '';
+  button.append(image, caption);
+  return button;
+}
+
+function shotFilename(shot) {
+  return `slide-${shot.date.toISOString().replace(/[:.]/g, '-')}-${shot.id}.jpg`;
+}
+
+function checkedShots() {
+  return shots.filter(shot => shot.checked !== false);
+}
+
+let zipUrl;
+
+function invalidateZip() {
+  if (zipUrl) URL.revokeObjectURL(zipUrl);
+  zipUrl = undefined;
+  downloadAll.hidden = true;
+  downloadAll.removeAttribute('href');
+}
+
+function updateBatchUI() {
+  const selected = checkedShots().length;
+  shareAll.textContent = `まとめて共有・保存（${selected}枚）`;
+  shareAll.disabled = selected === 0;
+  batchBar.hidden = shots.length === 0;
+  // 対象が変わると前に作ったZIPは古くなるため、作り直しが必要。
+  invalidateZip();
+}
+
+function updateGallerySummary() {
+  count.textContent = `${shots.length}枚`;
+  gallery.hidden = shots.length === 0;
+  empty.hidden = shots.length > 0;
+  updateBatchUI();
+}
+
+function renderGallery() {
+  const shot = shots[0];
+  shot.checked = true;
+  const item = document.createElement('div');
+  item.className = 'shot-item';
+  const thumbButton = thumbnail(shot.selected, `${shot.isBurst ? '連写' : '撮影'} ${shot.id}`);
+  thumbButton.addEventListener('click', () => {
+    activeShot = shot;
+    renderReview();
+    review.showModal();
+  });
+  const label = document.createElement('label');
+  label.className = 'select';
+  const checkbox = document.createElement('input');
+  checkbox.type = 'checkbox';
+  checkbox.checked = true;
+  checkbox.setAttribute('aria-label', `${shot.isBurst ? '連写' : '撮影'} ${shot.id}をまとめて保存の対象にする`);
+  checkbox.addEventListener('change', () => {
+    shot.checked = checkbox.checked;
+    batchStatus.textContent = '';
+    updateBatchUI();
+  });
+  label.append(checkbox, 'まとめる');
+  item.append(thumbButton, label);
+  shot.item = item;
+  gallery.prepend(item);
+  updateGallerySummary();
+  gallery.scrollLeft = 0;
+}
+
+function renderReview() {
+  const shot = activeShot;
+  const frame = shot.selected;
+  if (photoUrl) URL.revokeObjectURL(photoUrl);
+  photoUrl = URL.createObjectURL(frame.blob);
+  photo.src = photoUrl;
+  photoSize.textContent = `${frame.width} × ${frame.height}`;
+  const filename = shotFilename(shot);
+  download.href = photoUrl;
+  download.download = filename;
+  shareData = typeof File === 'function' ?
+    { files: [new File([frame.blob], filename, { type: 'image/jpeg' })] } : undefined;
+  const canShare = Boolean(shareData && navigator.share &&
+    (!navigator.canShare || navigator.canShare(shareData)));
+  share.hidden = !canShare;
+  share.disabled = false;
+  download.hidden = canShare;
+  saveStatus.textContent = '';
+  resetDeleteConfirmation();
+  candidates.replaceChildren(...shot.frames.map((candidate, index) => {
+    const button = thumbnail(candidate, index === 0 ? '自動選択' : `候補 ${index + 1}`);
+    button.setAttribute('aria-pressed', String(candidate === frame));
+    button.addEventListener('click', () => {
+      shot.selected = candidate;
+      shot.item.querySelector('img').src = candidate.thumb;
+      renderReview();
+      candidates.children[index].focus({ preventScroll: true });
+    });
+    return button;
+  }));
+}
+
+share.addEventListener('click', async () => {
+  const data = shareData;
+  share.disabled = true;
+  try {
+    await navigator.share(data);
+  } catch (error) {
+    if (data === shareData && error.name !== 'AbortError') {
+      download.hidden = false;
+      saveStatus.textContent = '共有できませんでした。JPEGをダウンロードできます。';
+    }
+  } finally {
+    if (data === shareData) share.disabled = false;
+  }
+});
+
+// ---- まとめて保存・共有 ----
+// 圧縮しないSTORE方式のZIPを外部ライブラリなしで組み立てる。
+const crcTable = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(bytes) {
+  let crc = 0xFFFFFFFF;
+  for (let i = 0; i < bytes.length; i++) {
+    crc = crcTable[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
+  }
+  return (crc ^ 0xFFFFFFFF) >>> 0;
+}
+
+function dosDateTime(date) {
+  const time = (date.getHours() << 11) | (date.getMinutes() << 5) |
+    Math.floor(date.getSeconds() / 2);
+  const dosDate = (Math.max(0, date.getFullYear() - 1980) << 9) |
+    ((date.getMonth() + 1) << 5) | date.getDate();
+  return { time, date: dosDate };
+}
+
+async function buildZip(entries) {
+  const encoder = new TextEncoder();
+  const chunks = [];
+  const central = [];
+  let offset = 0;
+  for (const entry of entries) {
+    const nameBytes = encoder.encode(entry.name);
+    const data = new Uint8Array(await entry.blob.arrayBuffer());
+    const crc = crc32(data);
+    const stamp = dosDateTime(entry.date || new Date());
+    const local = new DataView(new ArrayBuffer(30));
+    local.setUint32(0, 0x04034b50, true);
+    local.setUint16(4, 20, true);
+    local.setUint16(10, stamp.time, true);
+    local.setUint16(12, stamp.date, true);
+    local.setUint32(14, crc, true);
+    local.setUint32(18, data.length, true);
+    local.setUint32(22, data.length, true);
+    local.setUint16(26, nameBytes.length, true);
+    chunks.push(new Uint8Array(local.buffer), nameBytes, data);
+    const header = new DataView(new ArrayBuffer(46));
+    header.setUint32(0, 0x02014b50, true);
+    header.setUint16(4, 20, true);
+    header.setUint16(6, 20, true);
+    header.setUint16(12, stamp.time, true);
+    header.setUint16(14, stamp.date, true);
+    header.setUint32(16, crc, true);
+    header.setUint32(20, data.length, true);
+    header.setUint32(24, data.length, true);
+    header.setUint16(28, nameBytes.length, true);
+    header.setUint32(42, offset, true);
+    central.push(new Uint8Array(header.buffer), nameBytes);
+    offset += 30 + nameBytes.length + data.length;
+  }
+  let centralSize = 0;
+  for (const part of central) centralSize += part.length;
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true);
+  end.setUint16(8, entries.length, true);
+  end.setUint16(10, entries.length, true);
+  end.setUint32(12, centralSize, true);
+  end.setUint32(16, offset, true);
+  return new Blob([...chunks, ...central, new Uint8Array(end.buffer)],
+    { type: 'application/zip' });
+}
+
+function zipFilename(date = new Date()) {
+  const pad = value => String(value).padStart(2, '0');
+  return `slides-${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}` +
+    `-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}.zip`;
+}
+
+async function showZipFallback(selectedShots, message) {
+  batchStatus.textContent = 'ZIPを作成しています…';
+  try {
+    const zip = await buildZip(selectedShots.map(shot => ({
+      name: shotFilename(shot), blob: shot.selected.blob, date: shot.date
+    })));
+    if (zipUrl) URL.revokeObjectURL(zipUrl);
+    zipUrl = URL.createObjectURL(zip);
+    downloadAll.href = zipUrl;
+    downloadAll.download = zipFilename();
+    downloadAll.hidden = false;
+    batchStatus.textContent = message;
+  } catch {
+    batchStatus.textContent = 'ZIPを作成できませんでした。写真を開いて1枚ずつ保存してください。';
+  }
+}
+
+let batchBusy = false;
+
+shareAll.addEventListener('click', async () => {
+  if (batchBusy) return;
+  const selected = checkedShots();
+  if (!selected.length) {
+    batchStatus.textContent = 'まとめる写真が選ばれていません。「まとめる」にチェックを入れてください。';
+    return;
+  }
+  batchBusy = true;
+  shareAll.disabled = true;
+  try {
+    let data;
+    if (typeof File === 'function' && navigator.share) {
+      data = {
+        files: selected.map(shot => new File([shot.selected.blob],
+          shotFilename(shot), { type: 'image/jpeg' }))
+      };
+    }
+    if (data && (!navigator.canShare || navigator.canShare(data))) {
+      try {
+        await navigator.share(data);
+        batchStatus.textContent = `${selected.length}枚を共有しました。`;
+      } catch (error) {
+        // キャンセル（AbortError）は何もしない。その他の失敗はZIPに切り替える。
+        if (error.name !== 'AbortError') {
+          await showZipFallback(selected,
+            '共有できませんでした。代わりにZIPでまとめてダウンロードできます。');
+        }
+      }
+    } else {
+      await showZipFallback(selected,
+        'この環境では複数枚の共有に対応していないため、ZIPでまとめて保存できます。');
+    }
+  } finally {
+    batchBusy = false;
+    shareAll.disabled = checkedShots().length === 0;
+  }
+});
+
+elements.close.addEventListener('click', () => review.close());
+review.addEventListener('close', () => {
+  resetDeleteConfirmation();
+  photo.removeAttribute('src');
+  download.removeAttribute('href');
+  URL.revokeObjectURL(photoUrl);
+  photoUrl = undefined;
+  shareData = undefined;
+  activeShot = undefined;
+  candidates.replaceChildren();
+});
+
+let deleteTimer;
+
+function resetDeleteConfirmation() {
+  clearTimeout(deleteTimer);
+  deleteTimer = undefined;
+  elements.delete.textContent = '削除';
+}
+
+elements.delete.addEventListener('click', () => {
+  if (!activeShot) return;
+  if (!deleteTimer) {
+    elements.delete.textContent = '本当に削除';
+    deleteTimer = setTimeout(resetDeleteConfirmation, 4000);
+    return;
+  }
+  clearTimeout(deleteTimer);
+  deleteTimer = undefined;
+  shots.splice(shots.indexOf(activeShot), 1);
+  activeShot.item.remove();
+  review.close();
+  updateGallerySummary();
+  (gallery.querySelector('.thumb') || (shutter.disabled ? start : shutter)).focus();
+  status.textContent = '撮影画像を削除しました。';
+});
+</script>
+</body>
+</html>
